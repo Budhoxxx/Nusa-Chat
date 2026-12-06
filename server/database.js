@@ -51,4 +51,14 @@ db.exec(`
     attachment TEXT,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS login_failures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip TEXT NOT NULL,
+    username_key TEXT NOT NULL,
+    failed_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS login_failures_lookup
+  ON login_failures(ip, username_key, failed_at);
 `);

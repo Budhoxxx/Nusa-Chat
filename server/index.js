@@ -64,14 +64,27 @@ io.on('connection', (socket) => {
     }
 
     const accountKey = safeName.toLowerCase();
+    const loginIp = socket.handshake.address || 'unknown';
+    const block = loginBlockStatus(loginIp, accountKey);
+    if (block.blocked) {
+      socket.emit('join-result', {
+        ok: false,
+        error: `Login diblokir sementara. Coba lagi dalam ${block.remaining} menit.`,
+        retryAfterMinutes: block.remaining
+      });
+      return;
+    }
+
     let isAdmin = false;
 
     if (accountKey === 'admin') {
       isAdmin = verifyPassword(cleanPassword, accountPasswords.get('admin'));
       if (!isAdmin) {
+        registerLoginFailure(socket, accountKey);
         socket.emit('join-result', { ok: false, error: 'Kata sandi Admin salah.' });
         return;
       }
+      clearLoginFailures.run(loginIp, accountKey);
     } else {
       const existingAccount = findAccount.get(accountKey);
       if (!existingAccount) {
@@ -80,9 +93,12 @@ io.on('connection', (socket) => {
         insertAccount.run(newUserId, safeName, accountKey, credentials.salt, credentials.hash, 0, new Date().toISOString());
         accountPasswords.set(accountKey, credentials);
       } else if (!verifyPassword(cleanPassword, { salt: existingAccount.password_salt, hash: existingAccount.password_hash })) {
+        registerLoginFailure(socket, accountKey);
         socket.emit('join-result', { ok: false, error: 'Nama pengguna atau kata sandi salah.' });
         return;
       }
+
+      if (existingAccount) clearLoginFailures.run(loginIp, accountKey);
     }
 
     let userId = accountIds.get(safeName);
@@ -213,6 +229,32 @@ const getRoomHistory = db.prepare('SELECT id, room, sender_id AS senderId, usern
 
 const insertPrivateMessage = db.prepare(`INSERT INTO private_messages (id, conversation_key, sender_id, recipient_id, sender_name, text, attachment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
 const getPrivateHistory = db.prepare('SELECT id, sender_id AS fromId, recipient_id AS toId, sender_name AS username, text, attachment, created_at AS createdAt, 1 AS private FROM private_messages WHERE conversation_key = ? ORDER BY created_at DESC LIMIT 100');
+
+const insertLoginFailure = db.prepare('INSERT INTO login_failures (ip, username_key, failed_at) VALUES (?, ?, ?)');
+const countRecentFailures = db.prepare(`SELECT COUNT(*) AS count FROM login_failures WHERE ip = ? AND username_key = ? AND failed_at > ?`);
+const clearLoginFailures = db.prepare('DELETE FROM login_failures WHERE ip = ? AND username_key = ?');
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 5;
+
+const loginBlockStatus = (ip, accountKey) => {
+  const cutoff = new Date(Date.now() - LOGIN_WINDOW_MS).toISOString();
+  const result = countRecentFailures.get(ip, accountKey, cutoff);
+  if ((result?.count || 0) < LOGIN_MAX_FAILURES) return { blocked: false, remaining: 0 };
+
+  const oldest = db.prepare('SELECT failed_at FROM login_failures WHERE ip = ? AND username_key = ? ORDER BY failed_at ASC LIMIT 1').get(ip, accountKey);
+  const blockedUntil = oldest ? new Date(new Date(oldest.failed_at).getTime() + LOGIN_WINDOW_MS).getTime() : Date.now();
+  if (Date.now() >= blockedUntil) {
+    clearLoginFailures.run(ip, accountKey);
+    return { blocked: false, remaining: 0 };
+  }
+  return { blocked: true, remaining: Math.ceil((blockedUntil - Date.now()) / 60000) };
+};
+
+const registerLoginFailure = (socket, accountKey) => {
+  const ip = socket.handshake.address || 'unknown';
+  insertLoginFailure.run(ip, accountKey, new Date().toISOString());
+};
 
 const ensureAdmin = () => {
   let admin = findAccount.get('admin');
