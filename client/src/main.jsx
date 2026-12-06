@@ -25,6 +25,8 @@ function App() {
   const [currentUserId, setCurrentUserId] = useState('');
   const [adminData, setAdminData] = useState(null);
   const [loginError, setLoginError] = useState('');
+  const [conversationSearch, setConversationSearch] = useState('');
+  const [conversationFilter, setConversationFilter] = useState('Semua');
   const socket = useRef(null);
   const peer = useRef(null);
   const localVideo = useRef(null);
@@ -205,6 +207,39 @@ function App() {
     if (partner) openPrivateChat(partner);
   };
 
+  const getConversationPreview = (partner) => {
+    const key = privateKeyFor(partner.id);
+    const history = privateMessages[key] || [];
+    const last = history.at(-1);
+    if (!last) return { text: 'Obrolan pribadi', time: '' };
+    const time = new Date(last.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    return { text: last.text || '📎 Lampiran', time };
+  };
+
+  const filteredUsers = users
+    .filter((item) => item.username !== username)
+    .filter((item) => item.username.toLowerCase().includes(conversationSearch.toLowerCase()))
+    .filter((item) => {
+      const key = [socket.current?.id, item.id].sort().join(':');
+      const history = privateMessages[key] || [];
+      if (conversationFilter === 'Belum dibaca') return history.length > 0;
+      if (conversationFilter === 'Favorit') return item.isFavorite || ['Budho Hurit', 'Nafiiii', 'Nafi'].includes(item.username);
+      return true;
+    });
+
+  const conversationUsers = users
+    .filter((item) => item.username !== username)
+    .filter((item) => item.username.toLowerCase().includes(conversationSearch.toLowerCase()))
+    .filter((item) => conversationFilter !== 'Belum dibaca' || privateMessages[[socket.current?.id, item.id].sort().join(':')]?.length);
+
+  const filteredMessages = messages.filter((message) => {
+    const partnerId = privatePartner?.id;
+    if (!partnerId) return true;
+    const key = privateKeyFor(partnerId);
+    const conversation = privateMessages[key] || [];
+    return conversation.some((message) => message.text.toLowerCase().includes(conversationSearch.toLowerCase()));
+  });
+
   if (!joined) {
     return <main className="login-shell">
       <section className="login-card">
@@ -224,7 +259,29 @@ function App() {
     </main>;
   }
 
+  const conversationList = <main className="conversation-list-shell">
+    <header className="conversation-list-header">
+      <div className="conversation-profile"><div className="avatar">{username.slice(0, 1).toUpperCase()}</div><div><strong>{username}</strong><span>Online</span></div></div>
+      <button className="conversation-menu" title="Menu">⋮</button>
+    </header>
+    <div className="conversation-search"><span>⌕</span><input value={conversationSearch} onChange={(event) => setConversationSearch(event.target.value)} placeholder="Cari atau mulai obrolan baru" /></div>
+    <div className="conversation-tabs">
+      {['Semua', 'Belum dibaca', 'Favorit'].map((tab) => <button key={tab} className={conversationFilter === tab ? 'active' : ''} onClick={() => setConversationFilter(tab)}>{tab}</button>)}
+    </div>
+    <div className="conversation-list">
+      {filteredUsers.map((item) => {
+        const preview = getConversationPreview(item);
+        return <button className={privatePartner?.id === item.id ? 'conversation-row active' : 'conversation-row'} key={item.id} onClick={() => openPrivateChat(item)}>
+          <div className="avatar conversation-avatar">{item.username.slice(0, 1).toUpperCase()}<i /></div>
+          <div className="conversation-copy"><div><strong>{item.username}</strong>{preview.time && <time>{preview.time}</time>}</div><p>{preview.text}</p></div>
+        </button>;
+      })}
+      {filteredUsers.length === 0 && <div className="conversation-empty">Tidak ada percakapan ditemukan</div>}
+    </div>
+  </main>;
+
   return <main className="app-shell">
+    {!privatePartner && <div className="mobile-conversation-list">{conversationList}</div>}
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark small">N</div><strong>Nusa</strong></div>
       <div className="sidebar-title">Ruang obrolan <button aria-label="Tambah ruang">＋</button></div>
@@ -236,7 +293,7 @@ function App() {
       <div className="profile"><div className="avatar">{username.slice(0, 1).toUpperCase()}</div><div><strong>{username}</strong><span><i /> {currentUserId || 'Online'}</span></div></div>
       <div className="sidebar-title private-title">Pesan pribadi</div>
       <div className="private-conversations">
-        {users.filter((item) => item.username !== username).map((item) => <button key={item.id} className={privatePartner?.id === item.id ? 'private-conversation active' : 'private-conversation'} onClick={() => openPrivateChat(item)}>
+        {filteredUsers.map((item) => <button key={item.id} className={privatePartner?.id === item.id ? 'private-conversation active' : 'private-conversation'} onClick={() => openPrivateChat(item)}>
           <div className="avatar small-avatar">{item.username.slice(0, 1).toUpperCase()}<i /></div>
           <div><strong>{item.username}</strong><span>Obrolan pribadi</span></div>
         </button>)}
@@ -278,7 +335,7 @@ function App() {
           </>;
         })() : <>
           <div className="channel-intro"><div className="large-hash">#</div><h2>Selamat datang di #{room}</h2><p>Ruang ini dibuat untuk obrolan yang menghubungkan semua orang.</p></div>
-          {messages.map((message) => message.system ? <div className="system-message" key={message.id}>{message.text}</div> : <article
+          {filteredMessages.map((message) => message.system ? <div className="system-message" key={message.id}>{message.text}</div> : <article
             className="message room-message-clickable"
             key={message.id}
             role={message.username !== username ? 'button' : undefined}
