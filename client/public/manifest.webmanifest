@@ -1,0 +1,19 @@
+{
+  "name": "Nusa Chat",
+  "short_name": "Nusa",
+  "description": "Obrolan umum dan pribadi antar pengguna.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07111f",
+  "theme_color": "#07111f",
+  "icons": [
+    {
+      "src": "/icons/nusa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
